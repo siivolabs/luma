@@ -1,0 +1,16 @@
+services:
+  cinema-companion:
+    build: .
+    container_name: cinema-companion
+    restart: unless-stopped
+    ports:
+      - "192.168.1.139:8765:8765"
+    environment:
+      JELLYFIN_URL: "http://192.168.1.139:8096"
+      JELLYFIN_API_KEY: "${JELLYFIN_API_KEY}"
+      JELLYFIN_USER_ID: "${JELLYFIN_USER_ID}"
+      DATABASE_PATH: "/data/companion.db"
+    volumes:
+      - companion-data:/data
+volumes:
+  companion-data:
