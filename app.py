@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
-VERSION = '0.1.10'
+VERSION = '0.1.11'
 JELLYFIN = os.getenv('JELLYFIN_URL', 'http://192.168.1.139:8096').rstrip('/')
 KEY = os.getenv('JELLYFIN_API_KEY', '').strip()
 USER = os.getenv('JELLYFIN_USER_ID', '').strip()
@@ -271,7 +271,7 @@ async def find_albums(item):
     queries=[f'{title} soundtrack',f'{title} original motion picture soundtrack',title]
     results={}
     for q in queries:
-        data=await spotify_get('search',{'q':q,'type':'album','limit':30,'market':'FR'})
+        data=await spotify_get('search',{'q':q,'type':'album','limit':10,'market':'FR'})
         for a in (data.get('albums') or {}).get('items',[]):
             if a and a.get('id'):results[a['id']]=a
     ranked=sorted(results.values(),key=lambda a:(-album_rank(a,title,year),a.get('name','')))
