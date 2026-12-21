@@ -1,21 +1,19 @@
-# Luma 0.1.13 - corrections UI/UX
+# Luma 0.1.14 - finitions UI/UX
 
-Backend `app.py` **strictement identique** à la 0.1.11/0.1.12 fournie. Aucune migration ni modification des API.
+Backend `app.py` inchangé, identique octet pour octet à la version 0.1.11 fournie.
 
-- Lecture/pause : bouton unique envoyant `Play` ou `Pause` selon `PlayState.IsPaused`, sans `Toggle`.
-- Volume : moins, muet et plus directement dans le dock. Le client Jellyfin Web peut ne pas exécuter certaines commandes même lorsque le serveur accepte la requête.
-- Casting : carrousel à défilement natif continu, sans sauts par groupes; portrait et biographie contenus dans une même carte de hauteur fixe. Les biographies très longues sont limitées visuellement à l'espace disponible.
-- Logo : largeur et hauteur maximales réduites, marge augmentée.
-- Musique : icône absente hors des films, fermeture automatique de la rubrique lors du passage à un épisode.
-- Changement de film/arrêt : remise à zéro des états visuels.
-- Aucune modification des niveaux de luminance ou de saturation.
+- Pas d'ouverture de fiche quand la biographie est absente : indication discrète dans la zone de statut.
+- Informations réunies dans une surface assombrie unique, synopsis immédiatement visible.
+- Placeholder SVG neutre pour les portraits manquants.
+- Toucher une zone vide de la surface interactive referme l'exploration et conserve les commandes.
+- Aucun changement de luminosité, d'API, d'authentification ou de base de données.
 
 ## Déploiement
 
-Publier à la racine de `siivolabs/luma`, attendre GitHub Actions et utiliser `ghcr.io/siivolabs/luma:0.1.13` dans Dockge. Conserver les variables et le volume SQLite; sauvegarder avant de recréer le conteneur. Retour arrière possible avec `0.1.12`.
+Publier à la racine de `siivolabs/luma`. Attendre la publication de `ghcr.io/siivolabs/luma:0.1.14` par GitHub Actions. Modifier uniquement le tag de l'image dans Dockge. Garder toutes les variables et le volume SQLite, sauvegarder avant de redéployer. Retour arrière possible avec `0.1.13`.
 
-## Vérification en conditions réelles
+## Recette
 
-Tester lecture/pause, volume ±/muet, seek, connexion Spotify, sélection et iframe, casting long, défilement tactile, épisode, fin de lecture, logo. Un message « Commande envoyée » confirme seulement l'acceptation HTTP, pas l'exécution côté client Jellyfin.
+Tester un acteur avec et sans biographie, un acteur sans portrait, informations d'un épisode, toucher une zone vide puis lecture/pause, carrousel horizontal, Spotify, plein écran et déconnexion. Vérifier que les touches dans l'iframe Spotify et sur les commandes ne ferment pas l'exploration.
 
 Visual in this file was generated with Microsoft Copilot.
