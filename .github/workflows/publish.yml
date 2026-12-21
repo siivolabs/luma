@@ -25,4 +25,4 @@ jobs:
           platforms: linux/amd64,linux/arm64
           tags: |
             ghcr.io/siivolabs/luma:latest
-            ghcr.io/siivolabs/luma:0.1.6
+            ghcr.io/siivolabs/luma:0.1.7

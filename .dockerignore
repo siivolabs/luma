@@ -2,3 +2,5 @@
 .env
 *.db
 __pycache__
+tests
+check.js
