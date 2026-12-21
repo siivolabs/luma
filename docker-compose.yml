@@ -1,6 +1,6 @@
 services:
   luma:
-    image: ghcr.io/siivolabs/luma:0.1.11
+    image: ghcr.io/siivolabs/luma:0.1.12
     container_name: luma
     restart: unless-stopped
     ports:
