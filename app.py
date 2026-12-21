@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
-VERSION = '0.1.8'
+VERSION = '0.1.9'
 JELLYFIN = os.getenv('JELLYFIN_URL', 'http://192.168.1.139:8096').rstrip('/')
 KEY = os.getenv('JELLYFIN_API_KEY', '').strip()
 USER = os.getenv('JELLYFIN_USER_ID', '').strip()
@@ -116,7 +116,7 @@ async def login(credentials: Login, request: Request):
         raise HTTPException(503, 'JELLYFIN_USER_ID manquant')
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            r = await client.post(JELLYFIN + '/Users/AuthenticateByName', json={'Username':credentials.username,'Pw':credentials.password}, headers={'X-Emby-Authorization':'MediaBrowser Client="Luma", Device="Luma", DeviceId="luma-auth", Version="0.1.8"'})
+            r = await client.post(JELLYFIN + '/Users/AuthenticateByName', json={'Username':credentials.username,'Pw':credentials.password}, headers={'Authorization':'MediaBrowser Client="Luma", Device="Docker", DeviceId="luma-server", Version="0.1.9"'})
         data = r.json() if r.status_code == 200 else {}
     except (httpx.RequestError,ValueError):
         raise HTTPException(502,'Jellyfin indisponible')

@@ -22,5 +22,5 @@ jobs:
           context: .
           push: true
           tags: |
-            ghcr.io/siivolabs/luma:0.1.8
+            ghcr.io/siivolabs/luma:0.1.9
             ghcr.io/siivolabs/luma:latest
