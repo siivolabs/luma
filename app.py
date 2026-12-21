@@ -14,11 +14,11 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
-VERSION = '0.1.7'
+VERSION = '0.1.8'
 JELLYFIN = os.getenv('JELLYFIN_URL', 'http://192.168.1.139:8096').rstrip('/')
 KEY = os.getenv('JELLYFIN_API_KEY', '').strip()
 USER = os.getenv('JELLYFIN_USER_ID', '').strip()
-FMDB = os.getenv('FMDB_API_TOKEN', '').strip()
+
 DB = os.getenv('DATABASE_PATH', '/data/luma.db')
 app = FastAPI(title='Luma', version=VERSION)
 
@@ -28,6 +28,8 @@ def connect():
     c = sqlite3.connect(DB, timeout=10)
     c.execute('CREATE TABLE IF NOT EXISTS music_cache (item_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated INTEGER NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS track_cache (release_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated INTEGER NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires INTEGER NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS spotify_choices (item_id TEXT PRIMARY KEY, album_id TEXT NOT NULL)')
     return c
 
 
@@ -62,173 +64,162 @@ async def jf(path, params=None, method='GET'):
         raise HTTPException(502, f'Jellyfin unavailable: {type(exc).__name__}') from exc
 
 
-class FMDBLimiter:
-    """Single-process pacing. 0.22 s spacing and 429 Retry-After; multiple replicas share account limits."""
-    def __init__(self):
-        self.lock = asyncio.Lock()
-        self.last = 0.0
-        self.blocked_until = 0.0
-        self.calls = deque()
-        self.hour_calls = deque()
+# Spotify catalog access uses Client Credentials; Spotify Embed handles browser playback.
+import base64
+import secrets
+from fastapi import Request
+from fastapi.responses import RedirectResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+from urllib.parse import urlencode
+SPOTIFY_ID = os.getenv('SPOTIFY_CLIENT_ID', '').strip()
+SPOTIFY_SECRET = os.getenv('SPOTIFY_CLIENT_SECRET', '').strip()
+PUBLIC_URL = os.getenv('PUBLIC_URL', 'https://luma.yanisabounacer.com').rstrip('/')
+TOKEN_CACHE = {'token': None, 'until': 0}
 
-    async def request(self, path, params=None):
-        if not FMDB:
-            raise HTTPException(503, 'FMDB_API_TOKEN missing')
-        headers = {'Authorization': f'Bearer {FMDB}', 'Accept': 'application/vnd.api+json'}
-        async with self.lock:
-            for attempt in range(3):
-                now = time.monotonic()
-                while self.calls and now - self.calls[0] >= 60:
-                    self.calls.popleft()
-                while self.hour_calls and now - self.hour_calls[0] >= 3600:
-                    self.hour_calls.popleft()
-                wait = max(0.0, self.last + 0.22 - now, self.blocked_until - now)
-                if len(self.calls) >= 240:
-                    wait = max(wait, 60 - (now - self.calls[0]))
-                if len(self.hour_calls) >= 4000:
-                    wait = max(wait, 3600 - (now - self.hour_calls[0]))
-                if wait:
-                    await asyncio.sleep(wait)
-                self.last = time.monotonic()
-                self.calls.append(self.last)
-                self.hour_calls.append(self.last)
-                try:
-                    async with httpx.AsyncClient(timeout=20) as client:
-                        r = await client.get('https://www.fmdb.net' + path, params=params, headers=headers)
-                except httpx.RequestError as exc:
-                    raise HTTPException(502, f'FMDB unavailable: {type(exc).__name__}') from exc
-                if r.status_code == 429:
-                    retry = r.headers.get('Retry-After', '2')
-                    try:
-                        seconds = min(60, max(1, float(retry)))
-                    except ValueError:
-                        seconds = 2
-                    self.blocked_until = time.monotonic() + seconds
-                    if attempt < 2:
-                        continue
-                    raise HTTPException(503, f'FMDB quota reached; retry in {seconds:g}s')
-                if r.status_code >= 400:
-                    raise HTTPException(502, f'FMDB HTTP {r.status_code} at {path}')
-                return r.json()
-        raise HTTPException(503, 'FMDB temporarily unavailable')
+class AuthGuard(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        path = request.url.path
+        if path in ('/login', '/api/login', '/api/logout', '/api/auth/status', '/health'):
+            return await call_next(request)
+        token = request.cookies.get('luma_session', '')
+        with connect() as c:
+            row = c.execute('SELECT expires FROM sessions WHERE token=?', (token,)).fetchone()
+        if not row or row[0] < time.time():
+            if path.startswith('/api/'):
+                return Response(content=json.dumps({'detail':'Authentification requise'}),status_code=401,media_type='application/json')
+            return RedirectResponse('/login', status_code=303)
+        return await call_next(request)
+app.add_middleware(AuthGuard)
 
+@app.get('/health')
+def health():
+    return {'ok': True}
 
-limiter = FMDBLimiter()
-async def fm(path, params=None):
-    return await limiter.request(path, params)
+@app.get('/login', response_class=HTMLResponse)
+def login_page():
+    return """<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Luma - Connexion</title><style>body{background:#101015;color:#eee;font:16px system-ui;display:grid;place-items:center;min-height:90vh}form{background:#22232a;padding:28px;border-radius:14px;max-width:360px;width:90%;display:grid;gap:12px}input,button{padding:12px;border-radius:7px}button{background:#16b65b;border:0;font-weight:bold}</style><form id="f"><h1>Luma</h1><p>Connexion avec ton compte Jellyfin</p><input name="username" placeholder="Utilisateur Jellyfin" required autocomplete="username"><input name="password" type="password" placeholder="Mot de passe" required autocomplete="current-password"><button>Se connecter</button><p id="err" role="alert"></p></form><script>document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();const f=e.target;const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(f)))});if(r.ok)location.href='/';else document.getElementById('err').textContent='Connexion refusée';});</script></html>"""
 
+class Login(BaseModel):
+    username: str
+    password: str
+
+LOGIN_ATTEMPTS = {}
+@app.post('/api/login')
+async def login(credentials: Login, request: Request):
+    ip = request.client.host if request.client else 'unknown'
+    now = time.time()
+    attempts = [t for t in LOGIN_ATTEMPTS.get(ip, []) if now-t < 300]
+    if len(attempts) >= 8:
+        raise HTTPException(429, 'Trop de tentatives')
+    LOGIN_ATTEMPTS[ip] = attempts + [now]
+    if not USER:
+        raise HTTPException(503, 'JELLYFIN_USER_ID manquant')
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.post(JELLYFIN + '/Users/AuthenticateByName', json={'Username':credentials.username,'Pw':credentials.password}, headers={'X-Emby-Authorization':'MediaBrowser Client="Luma", Device="Luma", DeviceId="luma-auth", Version="0.1.8"'})
+        data = r.json() if r.status_code == 200 else {}
+    except (httpx.RequestError,ValueError):
+        raise HTTPException(502,'Jellyfin indisponible')
+    if r.status_code != 200 or str((data.get('User') or {}).get('Id','')).lower() != USER.lower():
+        raise HTTPException(401,'Compte non autorisé')
+    LOGIN_ATTEMPTS.pop(ip,None)
+    token = secrets.token_urlsafe(40)
+    with connect() as c:
+        c.execute('INSERT INTO sessions(token,expires) VALUES (?,?)',(token,int(now+7*86400)))
+    response = Response(content=json.dumps({'ok':True}),media_type='application/json')
+    response.set_cookie('luma_session',token,max_age=7*86400,httponly=True,secure=True,samesite='lax',path='/')
+    return response
+
+@app.post('/api/logout')
+def logout(request: Request):
+    token = request.cookies.get('luma_session','')
+    with connect() as c:
+        c.execute('DELETE FROM sessions WHERE token=?',(token,))
+    response=Response(content='{}',media_type='application/json')
+    response.delete_cookie('luma_session',path='/')
+    return response
+
+@app.get('/api/auth/status')
+def auth_status(request: Request):
+    token=request.cookies.get('luma_session','')
+    with connect() as c:
+        row=c.execute('SELECT expires FROM sessions WHERE token=?',(token,)).fetchone()
+    return {'authenticated':bool(row and row[0]>time.time())}
+
+async def spotify_token():
+    if not SPOTIFY_ID or not SPOTIFY_SECRET:
+        raise HTTPException(503,'Spotify non configuré')
+    if TOKEN_CACHE['token'] and TOKEN_CACHE['until'] > time.time()+60:
+        return TOKEN_CACHE['token']
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            r=await client.post('https://accounts.spotify.com/api/token',data={'grant_type':'client_credentials'},auth=(SPOTIFY_ID,SPOTIFY_SECRET))
+        r.raise_for_status()
+        data=r.json()
+    except (httpx.HTTPError,ValueError) as exc:
+        raise HTTPException(502,'Authentification Spotify indisponible') from exc
+    TOKEN_CACHE.update(token=data['access_token'],until=time.time()+int(data.get('expires_in',3600)))
+    return TOKEN_CACHE['token']
+
+async def spotify_get(path,params=None):
+    token=await spotify_token()
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            r=await client.get('https://api.spotify.com/v1/'+path,params=params,headers={'Authorization':'Bearer '+token})
+        if r.status_code==429:
+            raise HTTPException(503,'Quota Spotify atteint, réessayer plus tard')
+        r.raise_for_status()
+        return r.json()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502,f'Spotify HTTP {exc.response.status_code}') from exc
+    except (httpx.RequestError,ValueError) as exc:
+        raise HTTPException(502,'Spotify indisponible') from exc
 
 def normalize(value):
-    s = unicodedata.normalize('NFKD', str(value or ''))
-    s = ''.join(c for c in s if not unicodedata.combining(c))
-    return re.sub(r'[^a-z0-9]+', ' ', s.casefold()).strip()
+    s=unicodedata.normalize('NFKD',str(value or ''))
+    s=''.join(c for c in s if not unicodedata.combining(c))
+    return re.sub(r'[^a-z0-9]+',' ',s.casefold()).strip()
 
-
-def title_variants(item):
-    values = []
-    for title in (item.get('OriginalTitle'), item.get('Name')):
-        if not title:
-            continue
-        for candidate in (title, re.sub(r'\s+([:;!?])', r'\1', title), re.sub(r'\s*:\s*', ' ', title)):
-            if candidate and candidate not in values:
-                values.append(candidate)
-    return values
-
-
-def identify(candidates, item):
-    ids = item.get('ProviderIds') or {}
-    imdb = str(ids.get('Imdb') or '').strip()
-    tmdb = str(ids.get('Tmdb') or '').strip()
-    year = item.get('ProductionYear')
-    unique = {a.get('_id'): a for a in candidates if a.get('_id')}
-    if imdb:
-        matched = [a for a in unique.values() if a.get('imdb') == imdb]
-        if len(matched) == 1:
-            return matched[0], 'imdb'
-        if len(matched) > 1:
-            return None, 'ambiguous_imdb'
-    if tmdb:
-        matched = [a for a in unique.values() if a.get('tmdb') is not None and str(a['tmdb']) == tmdb]
-        if len(matched) == 1:
-            return matched[0], 'tmdb'
-        if len(matched) > 1:
-            return None, 'ambiguous_tmdb'
-    # If IDs exist but disagree, do not override them with a textual guess.
-    if imdb or tmdb:
-        return None, 'identifier_mismatch'
-    titles = {normalize(x) for x in (item.get('Name'), item.get('OriginalTitle')) if x}
-    matched = [a for a in unique.values() if normalize(a.get('title')) in titles and (not year or str(a.get('year')) == str(year))]
-    return (matched[0], 'title_year') if len(matched) == 1 else (None, 'ambiguous_or_not_found')
-
-
-async def paged(path, params, max_pages=5):
-    output = []
-    for page in range(1, max_pages + 1):
-        d = await fm(path, {**params, 'page': page, 'itemsPerPage': 100})
-        data = d.get('data') or []
-        output.extend(data)
-        total = (d.get('meta') or {}).get('totalItems')
-        if not data or (total is not None and len(output) >= int(total)) or len(data) < 100:
-            return output
-    raise HTTPException(503, 'FMDB result exceeds pagination safety limit')
-
-
-def album_priority(a):
-    title = normalize(a.get('title'))
-    # Official score/soundtrack first; concerts and compilations after.
-    secondary = any(word in title for word in ('live', 'concert', 'compilation', 'covers', 'inspired by', 'film music'))
-    extended = any(word in title for word in ('deluxe', 'expanded', 'extended', 'complete'))
-    official = any(word in title for word in ('original score', 'original motion picture soundtrack', 'original soundtrack', 'original film score'))
-    return (secondary, not official, extended, a.get('date') or '9999', title)
-
+def album_rank(album,title,year):
+    name=normalize(album.get('name'))
+    film=normalize(title)
+    artist=normalize(' '.join(a.get('name','') for a in album.get('artists',[])))
+    count=album.get('total_tracks',0)
+    date=album.get('release_date','')
+    score=0
+    if film and film in name: score+=35
+    if name.startswith(film): score+=12
+    if any(x in name for x in ('soundtrack','motion picture','original score','film score')): score+=12
+    if any(x in name for x in ('cover','tribute','piano version','epic version','karaoke')): score-=30
+    if count>=8: score+=15
+    elif count<=2: score-=18
+    if year and date[:4].isdigit(): score+=max(-15,12-5*abs(int(date[:4])-int(year)))
+    return score
 
 async def find_albums(item):
-    variants = title_variants(item)
-    if not variants:
-        return {'status': 'unavailable', 'reason': 'Titre manquant', 'albums': [], 'tracks': []}
-    candidates = {}
-    for title in variants:
-        for obj in await paged('/api/productions', {'filter[title]': title, 'filter[type]': 'movie'}):
-            a = obj.get('attributes') or {}
-            if a.get('_id'):
-                candidates[a['_id']] = a
-    production, method = identify(candidates.values(), item)
-    if not production:
-        return {'status': 'not_found', 'reason': f'Production non confirmée ({method})', 'albums': [], 'tracks': [], 'match_method': method}
-    releases = await paged('/api/releases', {'filter[production]': production['_id']})
-    albums = []
-    seen = set()
-    for obj in releases:
-        a = obj.get('attributes') or {}
-        rid = a.get('_id')
-        if not rid or rid in seen:
-            continue
-        seen.add(rid)
-        artists = a.get('artists') or []
-        albums.append({'id': rid, 'title': a.get('title') or 'Sans titre', 'artist': a.get('artist_credit') or ', '.join(x.get('name', '') for x in artists if isinstance(x, dict)), 'date': a.get('releasedate'), 'track_count': a.get('total_tracks') or 0})
-    albums.sort(key=album_priority)
-    return {'status': 'ok' if albums else 'not_found', 'source': 'FMDB', 'title': item.get('Name'), 'year': item.get('ProductionYear'), 'production_id': production['_id'], 'match_method': method, 'albums': albums, 'selected_id': albums[0]['id'] if albums else None, 'tracks': []}
+    title=item.get('OriginalTitle') or item.get('Name') or ''
+    year=item.get('ProductionYear')
+    if not title:return {'status':'not_found','reason':'Titre absent','albums':[]}
+    queries=[f'{title} soundtrack',f'{title} original motion picture soundtrack',title]
+    results={}
+    for q in queries:
+        data=await spotify_get('search',{'q':q,'type':'album','limit':30,'market':'FR'})
+        for a in (data.get('albums') or {}).get('items',[]):
+            if a and a.get('id'):results[a['id']]=a
+    ranked=sorted(results.values(),key=lambda a:(-album_rank(a,title,year),a.get('name','')))
+    albums=[{'id':a['id'],'title':a.get('name'),'artist':', '.join(x.get('name','') for x in a.get('artists',[])),'date':a.get('release_date'),'track_count':a.get('total_tracks',0),'image':(a.get('images') or [{}])[0].get('url'),'url':(a.get('external_urls') or {}).get('spotify'),'score':album_rank(a,title,year)} for a in ranked[:25]]
+    return {'status':'ok' if albums else 'not_found','source':'Spotify','albums':albums,'selected_id':None,'tracks':[],'title':title,'year':year}
 
-
-async def fetch_tracks(release_id):
-    cached = cache_read('track_cache', release_id, 30 * 86400)
-    if cached is not None:
-        return cached
-    forms = await paged(f'/api/releases/{quote(release_id)}/formats', {})
-    valid = [f.get('attributes') or {} for f in forms if (f.get('attributes') or {}).get('track_count', 0) > 0]
-    if not valid:
-        cache_write('track_cache', release_id, [])
-        return []
-    fmt = sorted(valid, key=lambda f: (-f.get('track_count', 0), f.get('number') or 1))[0]
-    data = await paged(f'/api/releases/{quote(release_id)}/formats/{quote(fmt["_id"])}/tracks', {})
-    tracks = []
-    for obj in data:
-        a = obj.get('attributes') or {}
-        tracks.append({'number': a.get('position'), 'title': a.get('title'), 'duration': f'{a.get("minutes") or 0}:{a.get("seconds") or 0:02d}', 'artist': a.get('artist_credit') or a.get('artist_text')})
-    cache_write('track_cache', release_id, tracks)
-    return tracks
-
-
+async def fetch_tracks(album_id):
+    result=[]; offset=0
+    while offset<200:
+        d=await spotify_get('albums/'+quote(album_id,safe='')+'/tracks',{'limit':50,'offset':offset,'market':'FR'})
+        for a in d.get('items',[]):
+            ms=a.get('duration_ms',0)//1000
+            result.append({'number':a.get('track_number'),'title':a.get('name'),'duration':f'{ms//60}:{ms%60:02d}','artist':', '.join(x.get('name','') for x in a.get('artists',[]))})
+        offset+=len(d.get('items',[]))
+        if not d.get('next') or not d.get('items'):break
+    return result
 @app.get('/', response_class=HTMLResponse)
 def home():
     return Path('/app/index.html').read_text(encoding='utf-8')
@@ -236,7 +227,7 @@ def home():
 @app.get('/api/status')
 async def status():
     d = await jf('/System/Info/Public')
-    return {'server': d.get('ServerName'), 'version': d.get('Version'), 'fmdb_configured': bool(FMDB)}
+    return {'server': d.get('ServerName'), 'version': d.get('Version'), 'spotify_configured': bool(SPOTIFY_ID and SPOTIFY_SECRET)}
 
 @app.get('/api/sessions')
 async def sessions():
@@ -301,33 +292,35 @@ async def command(c: Command):
     return {'ok': True, 'note': 'Command submitted; verify client behavior'}
 
 @app.get('/api/music/{item_id}')
-async def music(item_id: str, refresh: bool = False):
-    it = await item(item_id)
-    if it.get('Type') == 'Episode':
-        return {'status': 'unavailable', 'reason': 'Musiques propres aux épisodes non prises en charge', 'albums': [], 'tracks': []}
-    if it.get('Type') != 'Movie':
-        return {'status': 'unavailable', 'reason': 'Recherche musicale réservée aux films pour cette version', 'albums': [], 'tracks': []}
-    cached = None if refresh else cache_read('music_cache', item_id, 30 * 86400)
-    if cached is not None and cached.get('match_method'):
-        return cached
-    if not FMDB:
-        return {'status': 'unconfigured', 'reason': 'FMDB non configuré', 'albums': [], 'tracks': []}
-    try:
-        result = await find_albums(it)
-        if result.get('selected_id'):
-            result['tracks'] = await fetch_tracks(result['selected_id'])
-        cache_write('music_cache', item_id, result)
-        return result
-    except HTTPException:
-        # Do not replace previously cached successful data with an error.
-        stale = cache_read('music_cache', item_id, 3650 * 86400)
-        if stale and stale.get('status') == 'ok':
-            return {**stale, 'stale': True}
-        raise
+async def music(item_id: str, refresh: bool=False):
+    it=await item(item_id)
+    if it.get('Type')!='Movie':
+        return {'status':'unavailable','reason':'Musique réservée aux films','albums':[],'tracks':[]}
+    cached=None if refresh else cache_read('music_cache','spotify:'+item_id,7*86400)
+    if cached is None:
+        cached=await find_albums(it)
+        cache_write('music_cache','spotify:'+item_id,cached)
+    with connect() as c:
+        row=c.execute('SELECT album_id FROM spotify_choices WHERE item_id=?',(item_id,)).fetchone()
+    selected=row[0] if row and any(a['id']==row[0] for a in cached.get('albums',[])) else None
+    return {**cached,'selected_id':selected}
 
-@app.get('/api/music/{item_id}/album/{release_id}')
-async def album(item_id: str, release_id: str):
-    cached = cache_read('music_cache', item_id, 3650 * 86400)
-    if not cached or release_id not in [a['id'] for a in cached.get('albums', [])]:
-        raise HTTPException(404, 'Album not in verified results')
-    return {'tracks': await fetch_tracks(release_id)}
+@app.get('/api/music/{item_id}/album/{album_id}')
+async def album(item_id: str,album_id: str):
+    cached=cache_read('music_cache','spotify:'+item_id,3650*86400)
+    if not cached or album_id not in [a['id'] for a in cached.get('albums',[])]:
+        raise HTTPException(404,'Album absent des résultats')
+    tracks=await fetch_tracks(album_id)
+    return {'tracks':tracks}
+
+class Choice(BaseModel):
+    album_id: str
+
+@app.post('/api/music/{item_id}/choice')
+async def save_choice(item_id: str,choice: Choice):
+    cached=cache_read('music_cache','spotify:'+item_id,3650*86400)
+    if not cached or choice.album_id not in [a['id'] for a in cached.get('albums',[])]:
+        raise HTTPException(400,'Album non proposé')
+    with connect() as c:
+        c.execute('INSERT OR REPLACE INTO spotify_choices VALUES (?,?)',(item_id,choice.album_id))
+    return {'ok':True}

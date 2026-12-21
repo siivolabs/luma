@@ -1,6 +1,6 @@
 services:
   luma:
-    image: ghcr.io/siivolabs/luma:0.1.7
+    image: ghcr.io/siivolabs/luma:0.1.8
     container_name: luma
     restart: unless-stopped
     ports:
@@ -9,7 +9,9 @@ services:
       JELLYFIN_URL: "http://192.168.1.139:8096"
       JELLYFIN_API_KEY: "${JELLYFIN_API_KEY:?Required}"
       JELLYFIN_USER_ID: "${JELLYFIN_USER_ID:?Required}"
-      FMDB_API_TOKEN: "${FMDB_API_TOKEN:?Required}"
+      SPOTIFY_CLIENT_ID: "${SPOTIFY_CLIENT_ID:?Required}"
+      SPOTIFY_CLIENT_SECRET: "${SPOTIFY_CLIENT_SECRET:?Required}"
+      PUBLIC_URL: "https://luma.yanisabounacer.com"
       DATABASE_PATH: /data/luma.db
     volumes:
       - luma-data:/data

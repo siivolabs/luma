@@ -1,6 +1,4 @@
+__pycache__
+*.pyc
 .git
 .env
-*.db
-__pycache__
-tests
-check.js
