@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
-VERSION = '0.1.9'
+VERSION = '0.1.10'
 JELLYFIN = os.getenv('JELLYFIN_URL', 'http://192.168.1.139:8096').rstrip('/')
 KEY = os.getenv('JELLYFIN_API_KEY', '').strip()
 USER = os.getenv('JELLYFIN_USER_ID', '').strip()
@@ -30,6 +30,8 @@ def connect():
     c.execute('CREATE TABLE IF NOT EXISTS track_cache (release_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated INTEGER NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, expires INTEGER NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS spotify_choices (item_id TEXT PRIMARY KEY, album_id TEXT NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS spotify_oauth_pending (state TEXT PRIMARY KEY, session_token TEXT NOT NULL, verifier TEXT NOT NULL, expires INTEGER NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS spotify_oauth_tokens (session_token TEXT PRIMARY KEY, access_token TEXT NOT NULL, refresh_token TEXT, expires INTEGER NOT NULL)')
     return c
 
 
@@ -71,6 +73,8 @@ from fastapi import Request
 from fastapi.responses import RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from urllib.parse import urlencode
+import hashlib
+import base64
 SPOTIFY_ID = os.getenv('SPOTIFY_CLIENT_ID', '').strip()
 SPOTIFY_SECRET = os.getenv('SPOTIFY_CLIENT_SECRET', '').strip()
 PUBLIC_URL = os.getenv('PUBLIC_URL', 'https://luma.yanisabounacer.com').rstrip('/')
@@ -135,6 +139,8 @@ def logout(request: Request):
     token = request.cookies.get('luma_session','')
     with connect() as c:
         c.execute('DELETE FROM sessions WHERE token=?',(token,))
+        c.execute('DELETE FROM spotify_oauth_tokens WHERE session_token=?',(token,))
+        c.execute('DELETE FROM spotify_oauth_pending WHERE session_token=?',(token,))
     response=Response(content='{}',media_type='application/json')
     response.delete_cookie('luma_session',path='/')
     return response
@@ -145,6 +151,68 @@ def auth_status(request: Request):
     with connect() as c:
         row=c.execute('SELECT expires FROM sessions WHERE token=?',(token,)).fetchone()
     return {'authenticated':bool(row and row[0]>time.time())}
+
+
+SPOTIFY_REDIRECT = PUBLIC_URL + '/callback'
+
+def session_token(request: Request):
+    token=request.cookies.get('luma_session','')
+    with connect() as c:
+        row=c.execute('SELECT expires FROM sessions WHERE token=?',(token,)).fetchone()
+    if not row or row[0] <= time.time():
+        raise HTTPException(401,'Session Jellyfin expirée')
+    return token
+
+@app.get('/api/spotify/connect')
+def spotify_connect(request: Request):
+    token=session_token(request)
+    if not SPOTIFY_ID:
+        raise HTTPException(503,'SPOTIFY_CLIENT_ID manquant')
+    state=secrets.token_urlsafe(32)
+    verifier=secrets.token_urlsafe(64)
+    challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode('ascii')).digest()).decode('ascii').rstrip('=')
+    with connect() as c:
+        c.execute('DELETE FROM spotify_oauth_pending WHERE expires < ?',(int(time.time()),))
+        c.execute('INSERT INTO spotify_oauth_pending VALUES (?,?,?,?)',(state,token,verifier,int(time.time()+600)))
+    params={'client_id':SPOTIFY_ID,'response_type':'code','redirect_uri':SPOTIFY_REDIRECT,'state':state,'code_challenge_method':'S256','code_challenge':challenge}
+    return RedirectResponse('https://accounts.spotify.com/authorize?'+urlencode(params),status_code=303)
+
+@app.get('/callback')
+async def spotify_callback(request: Request, code: str | None=None, state: str | None=None, error: str | None=None):
+    token=session_token(request)
+    if error or not code or not state:
+        return RedirectResponse('/?spotify=denied',status_code=303)
+    with connect() as c:
+        row=c.execute('SELECT session_token,verifier,expires FROM spotify_oauth_pending WHERE state=?',(state,)).fetchone()
+        c.execute('DELETE FROM spotify_oauth_pending WHERE state=?',(state,))
+    if not row or row[0]!=token or row[2]<time.time():
+        raise HTTPException(400,'État OAuth invalide ou expiré')
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            r=await client.post('https://accounts.spotify.com/api/token',data={'grant_type':'authorization_code','code':code,'redirect_uri':SPOTIFY_REDIRECT,'client_id':SPOTIFY_ID,'code_verifier':row[1]})
+        r.raise_for_status()
+        data=r.json()
+        if not data.get('access_token'):
+            raise ValueError('No access token')
+    except (httpx.HTTPError,ValueError) as exc:
+        raise HTTPException(502,'Échange OAuth Spotify impossible') from exc
+    with connect() as c:
+        c.execute('INSERT OR REPLACE INTO spotify_oauth_tokens VALUES (?,?,?,?)',(token,data['access_token'],data.get('refresh_token'),int(time.time()+data.get('expires_in',3600))))
+    return RedirectResponse('/?spotify=connected',status_code=303)
+
+@app.get('/api/spotify/status')
+def spotify_status(request: Request):
+    token=session_token(request)
+    with connect() as c:
+        row=c.execute('SELECT expires FROM spotify_oauth_tokens WHERE session_token=?',(token,)).fetchone()
+    return {'connected':bool(row),'token_expired':bool(row and row[0]<time.time())}
+
+@app.post('/api/spotify/disconnect')
+def spotify_disconnect(request: Request):
+    token=session_token(request)
+    with connect() as c:
+        c.execute('DELETE FROM spotify_oauth_tokens WHERE session_token=?',(token,))
+    return {'ok':True}
 
 async def spotify_token():
     if not SPOTIFY_ID or not SPOTIFY_SECRET:

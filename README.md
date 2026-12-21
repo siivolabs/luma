@@ -1,17 +1,19 @@
-# Luma 0.1.9
+# Luma 0.1.10
 
-Correctif ciblé sur Luma 0.1.8 : l'authentification utilisateur Jellyfin utilise désormais `Authorization: MediaBrowser ...` au lieu de `X-Emby-Authorization`. Le format a été validé sur le Jellyfin de Yanis par un test manuel HTTP 200. Aucune autre logique métier n'est modifiée : Spotify, choix d'album, commandes, casting, logos, séries et stockage SQLite sont conservés.
+Base intégrale Luma 0.1.9, avec connexion Spotify OAuth Authorization Code + PKCE, **dans le conteneur Docker**. Les fonctions Jellyfin, Spotify Catalog, lecteur Spotify Embed et mémorisation restent présentes.
 
-## Publication GitHub
+## Préparation Spotify Developer
 
-Décompresser cette archive **à la racine** du dépôt `siivolabs/luma`, en conservant `.github/workflows/publish.yml`. Commit/push sur `main` puis vérifier l'action `Publish Luma Docker image` et l'image `ghcr.io/siivolabs/luma:0.1.9`.
+Enregistrer exactement `https://luma.yanisabounacer.com/callback` dans les Redirect URIs de l'application Spotify. Luma doit être accessible en HTTPS sur ce domaine. Le compte Jellyfin `JELLYFIN_USER_ID` est le seul autorisé à ouvrir une session.
 
-## Dockge
+## Déploiement
 
-Dans la stack **existante**, ne remplacer que le tag de l'image par `ghcr.io/siivolabs/luma:0.1.9`, puis Pull/Recreate. **Ne pas supprimer ni renommer le volume de données existant** ; conserver les variables Jellyfin et Spotify privées. Le `docker-compose.yml` fourni est un exemple complet : le nom effectif du volume dans une stack Dockge existante peut différer, donc conserver son compose actuel et changer seulement le tag.
+Publier tous les fichiers à la racine de `siivolabs/luma`, workflow `.github/workflows/publish.yml` compris. Vérifier la publication GHCR `ghcr.io/siivolabs/luma:0.1.10`. Dans la stack Dockge **existante**, ne changer que le tag image vers `0.1.10`, conserver le volume `luma-data` existant et les variables Jellyfin et Spotify. Ne jamais placer les secrets dans GitHub.
 
-Adresse HTTPS : `https://luma.yanisabounacer.com`. Le cookie de session est `Secure` et requiert HTTPS. Le callback Spotify n'est pas utilisé dans cette version (recherche par Client Credentials et lecteur Embed).
+## Utilisation
 
-## Vérifications et limites
+Se connecter à Luma avec Jellyfin puis ouvrir l'onglet Musique et cliquer « Se connecter à Spotify ». L'autorisation Spotify redirige Edge vers `/callback`. Le serveur conserve le jeton dans SQLite, associé à la session Jellyfin. La recherche d'albums continue à utiliser Client Credentials côté serveur; le lecteur Spotify Embed est fourni par Spotify et son fonctionnement dépend des cookies/permissions du navigateur. La connexion OAuth ne garantit pas à elle seule la lecture complète dans l'Embed.
 
-Syntaxe Python et JavaScript, routes et test simulé de connexion. Le test réel de la connexion a été effectué par Yanis directement contre Jellyfin, pas dans le conteneur 0.1.9. La non-régression complète nécessite un essai sur NAS (connexion, session, commandes, casting, recherche Spotify, lecture Edge). Garder l'image 0.1.8 disponible pour rollback.
+## Sécurité et limites
+
+Le conteneur doit être servi via HTTPS, sans exposition directe publique du port 8765. Les jetons OAuth sont stockés dans SQLite sur le volume Docker, sans chiffrement applicatif : restreindre les permissions et sauvegardes du volume. Le bouton Déconnecter efface les jetons de la session; la déconnexion Jellyfin les efface aussi. Les jetons ne sont pas rafraîchis automatiquement dans cette version, une nouvelle autorisation peut être nécessaire après expiration. Les appels Spotify réels et la lecture Edge nécessitent validation sur NAS; tests locaux simulés uniquement. Conserver l'image 0.1.9 pour retour arrière.
