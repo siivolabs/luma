@@ -37,7 +37,7 @@ async def jf(path,params=None,method='GET'):
 
 async def fm(path,params=None):
     if not FMDB: raise HTTPException(503,'FMDB_API_TOKEN missing')
-    return await request('https://www.fmdb.net',path,{'Authorization':f'Bearer {FMDB}','Accept':'application/json'},params)
+    return await request('https://www.fmdb.net',path,{'Authorization':f'Bearer {FMDB}','Accept':'application/vnd.api+json'},params)
 
 @app.get('/',response_class=HTMLResponse)
 def home():return Path('/app/index.html').read_text(encoding='utf-8')
