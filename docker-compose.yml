@@ -1,6 +1,6 @@
 services:
   luma:
-    image: ${LUMA_IMAGE:?Set LUMA_IMAGE to ghcr.io/YOUR_GITHUB_USERNAME/luma:v0.1.3}
+    image: ghcr.io/siivolabs/luma:latest
     container_name: luma
     restart: unless-stopped
     ports:
@@ -9,6 +9,7 @@ services:
       JELLYFIN_URL: "http://192.168.1.139:8096"
       JELLYFIN_API_KEY: "${JELLYFIN_API_KEY:?Required}"
       JELLYFIN_USER_ID: "${JELLYFIN_USER_ID:?Required}"
+      FMDB_API_TOKEN: "${FMDB_API_TOKEN:?Required}"
       DATABASE_PATH: /data/luma.db
     volumes:
       - luma-data:/data

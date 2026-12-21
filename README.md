@@ -1,42 +1,25 @@
-# Luma v0.1.3 | GitHub Container Registry + Dockge
+# Luma 0.1.4
 
-This is a technical preview, **not yet tested with your Jellyfin server**. It uses a prebuilt Docker image: Dockge does not need to clone or build the source.
+## Changes
+- FMDB soundtrack retrieval (verified production title/year match, edition selection, track list, 30-day SQLite cache).
+- Play button sends `Unpause` rather than `Play`.
+- Added volume and audio/subtitle selectors (experimental; client behavior not verified).
+- Removed anecdotes/trivia panel and its editing endpoints. Existing SQLite extras, if any, are not deleted.
+- GitHub Actions builds and publishes `latest` and `0.1.4` on every push to main; no release/tag creation required.
 
-## 1. Publish the package from GitHub
+## Publish
+Upload all files, including `.github/workflows/publish.yml`, to the root of `siivolabs/luma` on `main`. Wait for the GitHub Actions job to succeed. The GHCR package must be public or the NAS Docker engine must have package-read credentials.
 
-1. Create a GitHub repository named `luma` (private is fine).
-2. Upload the contents of this folder **at repository root**, including `.github/workflows/publish.yml` (GitHub web upload may hide dotfiles depending on method; check that the workflow exists).
-3. In GitHub, open **Actions > Publish Luma Docker image > Run workflow** to publish a `latest` image, **or** create and push a Git tag `v0.1.3` to publish both `v0.1.3` and `latest` tags. For a reproducible Dockge deployment, prefer the versioned tag.
-4. Check **Packages** on GitHub for `ghcr.io/YOUR_GITHUB_USERNAME/luma:v0.1.3`. The tag appears only after the `v0.1.3` workflow has completed successfully. The workflow needs Actions enabled and package write permission (declared in YAML).
-5. If the repository/package is private, the NAS must authenticate to GHCR with a token having `read:packages` permission (`docker login ghcr.io` on the NAS). Otherwise, change the package visibility to public in its GitHub package settings. **Never put a GitHub token in Dockge compose or a public repository.**
+## Dockge
+Use the included compose file or update the existing stack's image to `ghcr.io/siivolabs/luma:0.1.4` for a pinned version. Add `FMDB_API_TOKEN` to Dockge's stack environment alongside the existing Jellyfin variables; **never commit secrets**. Pull the new image and recreate the container. Keep the existing `luma-data` volume.
 
-## 2. Deploy with Dockge
+Open `http://192.168.1.139:8765` from Edge. Do not expose this app on the public Internet: there is no built-in authentication.
 
-1. Create a new Dockge stack named `luma`.
-2. Paste `docker-compose.yml` into the compose editor.
-3. Add the following stack environment variables using Dockge's environment editor (do not commit them):
-   - `LUMA_IMAGE=ghcr.io/YOUR_GITHUB_USERNAME/luma:v0.1.3` (replace the owner)
-   - `JELLYFIN_API_KEY=...` (create a dedicated API key in Jellyfin admin dashboard)
-   - `JELLYFIN_USER_ID=...` (the account ID, not username)
-4. Deploy. Open `http://192.168.1.139:8765` from Edge on the LAN.
-
-Note: if using a **private** package, the Docker engine credentials used by Dockge must have GHCR pull access. Logging in as a different Linux user may not suffice; the easiest path for a local non-secret image is to make the GHCR package public while keeping the GitHub source repository private.
-
-## 3. Updating
-
-For a new version, publish a new Git tag, update `LUMA_IMAGE` to that version and redeploy in Dockge. Do not use `latest` if you want reproducible rollbacks. SQLite persists in the `luma-data` volume.
-
-## Scope and limitations
-
-- Jellyfin session detection by account ID; prefers Web sessions, but cannot distinguish multiple active Web sessions on the same account reliably.
-- Media details, art, cast, biographies when present, filmography lookup, playback polling.
-- Play/pause/seek are attempted; **Jellyfin Web may not accept remote commands**. Must be tested.
-- Music and trivia: **manual JSON records in local SQLite only**; no automatic source integration yet.
-- Volume, audio track selection and subtitle selection are **not implemented yet**.
-- The app has **no user authentication**. LAN only; do not publish port 8765 on the Internet.
-
-## Changelog
-- **0.1.3**: Fix Jellyfin 12 authentication using the supported MediaBrowser Authorization header. Align GHCR image tag with the Git tag prefix `v`.
-- **0.1.2**: Renamed to Luma; GitHub Actions builds multi-architecture image and publishes to GHCR; Dockge compose pulls image rather than building source.
-- **0.1.1**: GitHub source packaging.
-- **0.1.0**: Initial technical preview.
+## Known limitations
+- No end-to-end Jellyfin/FMDb tests were possible here; API behavior and matching must be tested against your environment.
+- FMDB can return multiple editions and incomplete results. A title/year production match is required, and no match is displayed as unavailable rather than guessed.
+- Series album matching may work at series level, but episode-specific tracks are deliberately unsupported.
+- FMDB's beta API and data storage terms should be checked before long-term use of the 30-day cache.
+- Remote stream/volume commands may not be honored by Jellyfin Web; they are experimental.
+- `latest` is mutable; use `0.1.4` for rollback-safe deployment. For the next version update both version tags in the workflow.
+- No music-of-current-scene detection.
