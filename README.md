@@ -1,60 +1,41 @@
-# Cinema Companion 0.1.1 - GitHub deployment
+# Luma v0.1.2 | GitHub Container Registry + Dockge
 
-Technical preview for Jellyfin 12.3, Edge, Debian, Docker and Dockge. This build has **not been tested against your Jellyfin server**.
+This is a technical preview, **not yet tested with your Jellyfin server**. It uses a prebuilt Docker image: Dockge does not need to clone or build the source.
 
-## 1. Publish the source on GitHub
+## 1. Publish the package from GitHub
 
-Create a **private** GitHub repository called `cinema-companion`. Upload the *contents* of this folder at the repository root (not the parent folder). Upload `app.py`, `index.html`, `requirements.txt`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `.gitignore`, `.dockerignore` and this README. Do **not** upload `.env`, API keys or SQLite databases.
+1. Create a GitHub repository named `luma` (private is fine).
+2. Upload the contents of this folder **at repository root**, including `.github/workflows/publish.yml` (GitHub web upload may hide dotfiles depending on method; check that the workflow exists).
+3. In GitHub, open **Actions > Publish Luma Docker image > Run workflow** to publish a `latest` image, **or** create and push a Git tag `v0.1.2` to publish both `0.1.2` and `latest` tags. For a reproducible Dockge deployment, prefer the versioned tag.
+4. Check **Packages** on GitHub for `ghcr.io/YOUR_GITHUB_USERNAME/luma:0.1.2`. The tag appears only after the `v0.1.2` workflow has completed successfully. The workflow needs Actions enabled and package write permission (declared in YAML).
+5. If the repository/package is private, the NAS must authenticate to GHCR with a token having `read:packages` permission (`docker login ghcr.io` on the NAS). Otherwise, change the package visibility to public in its GitHub package settings. **Never put a GitHub token in Dockge compose or a public repository.**
 
-## 2. Deploy from GitHub on Debian
+## 2. Deploy with Dockge
 
-SSH into your NAS. In a folder you control, clone the repository (replace USERNAME):
+1. Create a new Dockge stack named `luma`.
+2. Paste `docker-compose.yml` into the compose editor.
+3. Add the following stack environment variables using Dockge's environment editor (do not commit them):
+   - `LUMA_IMAGE=ghcr.io/YOUR_GITHUB_USERNAME/luma:0.1.2` (replace the owner)
+   - `JELLYFIN_API_KEY=...` (create a dedicated API key in Jellyfin admin dashboard)
+   - `JELLYFIN_USER_ID=...` (the account ID, not username)
+4. Deploy. Open `http://192.168.1.139:8765` from Edge on the LAN.
 
-```bash
-mkdir -p ~/apps
-cd ~/apps
-git clone https://github.com/USERNAME/cinema-companion.git
-cd cinema-companion
-cp .env.example .env
-nano .env
-```
+Note: if using a **private** package, the Docker engine credentials used by Dockge must have GHCR pull access. Logging in as a different Linux user may not suffice; the easiest path for a local non-secret image is to make the GHCR package public while keeping the GitHub source repository private.
 
-For a private repository, GitHub will require SSH authentication or a fine-grained personal access token. An SSH deploy key with read-only access is a good choice. Never put a GitHub token in `docker-compose.yml`.
+## 3. Updating
 
-Create a dedicated Jellyfin API key under Dashboard > API Keys. Retrieve your Jellyfin user ID from the admin user profile URL. Set both values in `.env` on the NAS, not on GitHub. Keep the file private (`chmod 600 .env`).
+For a new version, publish a new Git tag, update `LUMA_IMAGE` to that version and redeploy in Dockge. Do not use `latest` if you want reproducible rollbacks. SQLite persists in the `luma-data` volume.
 
-Start from the repository directory:
+## Scope and limitations
 
-```bash
-docker compose up -d --build
-```
-
-Open `http://192.168.1.139:8765` on your PC. Port 8765 is bound to your NAS LAN IP, not all interfaces. Do not publish it on the Internet.
-
-## Dockge
-
-Dockge can manage the compose stack **if its stack directory contains these checked-out repository files**, including the Dockerfile and app source. Its exact stack directory is installation-specific. Do not paste a compose file into a different folder and expect `build: .` to find the source. Alternatively, use the SSH commands above for the initial deployment and inspect the container in Dockge.
-
-## Update to the next GitHub release
-
-```bash
-cd ~/apps/cinema-companion
-git pull --ff-only
-docker compose up -d --build
-```
-
-Back up `.env` and the named Docker volume before changes that affect data. Every correction receives a distinct version number.
-
-## Current capabilities and limits
-
-- Jellyfin API sessions filtered by configured UserId; prefers active Web sessions. Multiple active Web sessions under one account may remain ambiguous.
-- Media details, images, casting, biographies when available, and library filmography query.
-- Position polling every three seconds. Remote play/pause/seek are attempted but may not be honored by Jellyfin Web.
-- Soundtrack and trivia entries can be stored manually as JSON in SQLite. No automatic soundtrack or trivia source yet.
-- Volume, audio tracks and subtitles are **not implemented** in this preview.
-- No app-level authentication: use only on a trusted LAN, never expose through a public reverse proxy.
+- Jellyfin session detection by account ID; prefers Web sessions, but cannot distinguish multiple active Web sessions on the same account reliably.
+- Media details, art, cast, biographies when present, filmography lookup, playback polling.
+- Play/pause/seek are attempted; **Jellyfin Web may not accept remote commands**. Must be tested.
+- Music and trivia: **manual JSON records in local SQLite only**; no automatic source integration yet.
+- Volume, audio track selection and subtitle selection are **not implemented yet**.
+- The app has **no user authentication**. LAN only; do not publish port 8765 on the Internet.
 
 ## Changelog
-
-- **0.1.1**: GitHub-first repository packaging, safe ignore files, Git clone / pull workflow, and deployment documentation.
+- **0.1.2**: Renamed to Luma; GitHub Actions builds multi-architecture image and publishes to GHCR; Dockge compose pulls image rather than building source.
+- **0.1.1**: GitHub source packaging.
 - **0.1.0**: Initial technical preview.

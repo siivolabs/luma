@@ -11,7 +11,7 @@ BASE=os.getenv('JELLYFIN_URL','http://192.168.1.139:8096').rstrip('/')
 KEY=os.getenv('JELLYFIN_API_KEY','')
 USER=os.getenv('JELLYFIN_USER_ID','')
 DB=os.getenv('DATABASE_PATH','/data/companion.db')
-app=FastAPI(title='Cinema Companion',version='0.1.1')
+app=FastAPI(title='Luma',version='0.1.2')
 app.mount('/static',StaticFiles(directory='/app/static'),name='static')
 
 def db():

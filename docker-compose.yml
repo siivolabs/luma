@@ -1,16 +1,16 @@
 services:
-  cinema-companion:
-    build: .
-    container_name: cinema-companion
+  luma:
+    image: ${LUMA_IMAGE:?Set LUMA_IMAGE to ghcr.io/YOUR_GITHUB_USERNAME/luma:0.1.2}
+    container_name: luma
     restart: unless-stopped
     ports:
       - "192.168.1.139:8765:8765"
     environment:
       JELLYFIN_URL: "http://192.168.1.139:8096"
-      JELLYFIN_API_KEY: "${JELLYFIN_API_KEY}"
-      JELLYFIN_USER_ID: "${JELLYFIN_USER_ID}"
-      DATABASE_PATH: "/data/companion.db"
+      JELLYFIN_API_KEY: "${JELLYFIN_API_KEY:?Required}"
+      JELLYFIN_USER_ID: "${JELLYFIN_USER_ID:?Required}"
+      DATABASE_PATH: /data/luma.db
     volumes:
-      - companion-data:/data
+      - luma-data:/data
 volumes:
-  companion-data:
+  luma-data:
